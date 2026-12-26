@@ -1,0 +1,44 @@
+# Python 缓存
+__pycache__/
+*.pyc
+
+# 本机环境、构建产物与发布包
+*.exe
+*.zip
+*.spec
+.venv/
+build/
+dist/
+release/
+.claude/
+.vscode/
+.idea/
+.pytest_cache/
+
+# 密钥、会话与诊断数据
+.env
+.env.*
+*.dpapi
+*.pending
+*.pem
+*.key
+*.pfx
+*.log
+*.jsonl
+*.dmp
+sessions/
+credentials*.json
+
+# 第三方依赖（本地 vendor）
+vendor/
+
+# 含个人截图的旧方案文档
+MiniSkydive-技术方案.html
+
+# 演示动图
+MiniSkydive-回答框演示.gif
+
+# 本地个人记录与设计草案
+会话记忆.md
+名称与标识草案.png
+名称与标识草案.svg

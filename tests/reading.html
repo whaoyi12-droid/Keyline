@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>MiniSkydive · Reading lab</title>
+<style>
+body{font:19px/1.6 "Segoe UI",sans-serif;max-width:860px;margin:40px auto 85vh;color:#19324a;background:#f8fafc}
+input,button{font:inherit;padding:7px 18px;border:1px solid #ccdae5;border-radius:12px}
+#rail{width:440px;margin:18px 0;height:35px;background:#dde6ed;border-radius:22px;position:relative;touch-action:none}
+#bar{position:absolute;background:#2766db;border-radius:22px;width:35px;height:35px;left:0}
+article{margin:2em 0} section{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+div.video{background:linear-gradient(145deg,#057a8d,#002854);color:white;text-align:center;padding:35px 5px;border-radius:12px}
+#motion{display:none}
+#motion:target{display:block}
+#motion:target~*{display:none}
+@keyframes idle{from{background-color:#194891}to{background-color:#93edc0}}
+#motion aside{width:100%;height:36vh;background:#194891;animation:idle .55s linear infinite alternate;border-radius:22px;margin:34px 0}
+#motion button{background:#15755e;color:white;padding:15px 60px}
+</style>
+<body>
+<div id="motion">
+<h2>MiniSkydive · Motion lab</h2>
+<aside></aside>
+<button onclick="this.textContent='Activated'; document.title='MiniSkydive · Activated'">Preview</button>
+</div>
+<h2>Reading lab</h2>
+<form><input type="search" aria-label="Search" placeholder="Search"><button>Search</button> <output id="result"></output></form>
+<div id="rail"><div id="bar"></div></div>
+<section></section>
+<script>
+if(location.hash==='#motion')document.title='MiniSkydive · Motion lab'
+const rail=document.querySelector('#rail'),bar=document.querySelector('#bar')
+bar.onpointerdown=e=>bar.setPointerCapture(e.pointerId)
+bar.onpointermove=e=>{
+ if(!bar.hasPointerCapture(e.pointerId))return
+ let x=Math.max(0,Math.min(405,e.clientX-rail.getBoundingClientRect().left-17))
+ bar.style.left=x+'px'; document.title='MiniSkydive · drag '+Math.round(x/4.05)
+}
+document.querySelector('form').onsubmit=e=>{
+ e.preventDefault()
+ let q=document.querySelector('input').value
+ result.textContent='Search results for '+q
+ document.title='MiniSkydive · search '+q
+}
+for(const label of ['Waves','Charge','Wind','Light','Air','Heat'])
+ document.querySelector('section').insertAdjacentHTML('beforeend','<div class="video">▶ '+label+'  03:45</div>')
+for(let i=0;i<12;i++){
+ const [topic,story]=[
+ ['A wind turbine','Wind turns the blades of a turbine. The rotor drives a generator and electrical energy flows into the grid.'],
+ ['Energy storage','A battery stores energy for later use. At night the battery can supply power when solar panels are idle.'],
+ ['A solar panel','A solar panel converts sunlight into electricity. A cloud passing overhead can reduce its output.'],
+ ['The water cycle','Water evaporates in the sunlight. Small drops collect in clouds, then fall back to the ground as rain.']
+ ][i%4]
+ document.body.insertAdjacentHTML('beforeend','<article><h2>'+(i+1)+' · '+topic+'</h2><p>'+story+'</p></article>')
+}
+</script></body></html>

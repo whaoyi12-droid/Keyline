@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh"><meta charset="utf-8"><title>MiniSkydive · 任务演练</title>
+<style>
+body{margin:7vh auto;max-width:780px;color:#162d49;background:#f6f9fc;font:18px/1.6 "Microsoft YaHei",sans-serif}
+main{background:white;border:1px solid #dee6ef;padding:36px;border-radius:18px}
+button,input{font:inherit;padding:12px 24px;border:1px solid #aebdd0;border-radius:9px;margin:12px 18px 12px 0;background:#fff;color:inherit}
+button{cursor:pointer}button:hover{background:#eaf2ff}
+canvas{max-width:100%;display:block}small{color:#536785}h1{font-size:28px}
+</style>
+<main><small>本地交互测试 · 只在此页面操作</small><h1>设备巡检</h1><section id="board"></section></main>
+<script>
+const board=document.getElementById("board")
+const names=["一号机组","二号机组","三号机组"]
+const target=names[Math.floor(Math.random()*names.length)]
+function view(title,markup){
+ document.title="MiniSkydive · "+title
+ board.innerHTML=markup
+}
+function start(){
+ view("待选择","<p>本次需要检查的设备是 <b>"+target+"</b></p>")
+ for(const name of [...names].sort(()=>Math.random()-.5)){
+   const b=document.createElement("button")
+   b.textContent=name
+   b.onclick=()=>name===target?panel():view("错误","设备不匹配")
+   board.append(b)
+ }
+}
+function panel(){
+ view("调节","<p>"+target+" · 点击蓝色圆形指示灯，进入记录页</p><canvas width='690' height='180'></canvas>")
+ const canvas=board.querySelector("canvas"),ctx=canvas.getContext("2d")
+ const j=Math.floor(Math.random()*3)
+ for(let i=0;i<3;i++){
+  ctx.fillStyle=i===j?"#2566da":"#dba135"
+  ctx.beginPath();ctx.arc(115+i*230,90,58,0,2*Math.PI);ctx.fill()
+ }
+ canvas.onclick=e=>{
+  const r=canvas.getBoundingClientRect()
+  if(Math.hypot(e.offsetX*690/r.width-115-j*230,e.offsetY*180/r.height-90)>58){
+   view("错误","未命中蓝灯");return
+  }
+  view("记录","<p>备注</p><input placeholder='输入备注'><button>查看预览</button>")
+  board.querySelector("button").onclick=()=>{
+   const text=board.querySelector("input").value
+   view("预览 "+text,"<h2>预览完成</h2><p></p>")
+   board.querySelector("p").textContent=target+" · 备注 "+text
+  }
+ }
+}
+start()
+</script></html>
