@@ -62,6 +62,8 @@ Windows 桌面助手，支持屏幕问答、原位标注、连续翻译和可中
 
 ## 工作台与更新
 
+从 v1.0.1 起，检查更新和下载会沿用环境变量或 Windows 手动代理设置。若 v1.0.0 能查到新版却无法下载，请先从 [最新发布页](https://github.com/whaoyi12-droid/Keyline/releases/latest) 手动下载一次 Windows x64 压缩包，解压后启动新版。
+
 <img src="docs/workbench.png" width="800" alt="Keyline 深色工作台，侧边栏包含会话日志和检查更新，右侧管理 API 密钥与桌面交互">
 
 单击托盘图标或再次打开程序即可进入工作台。默认关闭工作台后顶部短条仍然可用。要彻底退出，在托盘菜单里选择「退出 Keyline」。

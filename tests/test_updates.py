@@ -55,6 +55,20 @@ class UpdateTests(unittest.TestCase):
         response.headers={"Location":"https://github.com.evil.invalid/file"}
         with self.assertRaises(updates.UpdateError):updates.receive(http,r,io.BytesIO(),lambda _:None)
 
+    def test_proxy_per_host_without_implicit_login(self):
+        cdn="https://release-assets.githubusercontent.com/example.zip"
+        proxy={"https":"http://127.0.0.1:9000"}
+        with updates.session() as http, patch.object(http,"send") as send, \
+             patch("requests.utils.get_environ_proxies",side_effect=[proxy,{}]) as resolve:
+            self.assertFalse(http.trust_env)
+            for url,settings in [(updates.LATEST,proxy),(cdn,{})]:
+                updates._get(http,url,timeout=1)
+                resolve.assert_called_with(url)
+                request=send.call_args.args[0]
+                self.assertNotIn("Authorization",request.headers)
+                self.assertEqual(send.call_args.kwargs["proxies"],settings)
+                self.assertFalse(send.call_args.kwargs["allow_redirects"])
+
     def test_archive(self):
         for extra in (None,"Keyline/../a","Keyline/C:/test","Keyline/NUL.txt","Keyline/dir\\bad",
                       "Keyline/test:ad","Keyline/KEYLINE.exe","wrong/file"):

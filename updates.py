@@ -11,7 +11,7 @@ import zipfile
 
 import requests
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 SLUG = "whaoyi12-droid/Keyline"
 REPOSITORY = "https://github.com/" + SLUG
 LATEST = "https://api.github.com/repos/" + SLUG + "/releases/latest"
@@ -59,14 +59,25 @@ def select(data, current=VERSION):
 
 def session():
     http = requests.Session()
+    # Resolve proxies per destination without importing .netrc credentials.
     http.trust_env = False
     http.headers.update({"User-Agent": "Keyline-Windows/" + VERSION})
     return http
 
 
+def _get(http, url, **options):
+    proxies = requests.utils.get_environ_proxies(url)
+    try:
+        return http.get(url, proxies=proxies, allow_redirects=False, **options)
+    except requests.exceptions.ProxyError as exc:
+        raise UpdateError("代理连接失败，请检查代理设置") from exc
+    except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as exc:
+        raise UpdateError("无法连接 GitHub，请检查网络或代理") from exc
+
+
 def check(current=VERSION):
     with session() as http:
-        with http.get(LATEST, timeout=(5,12), allow_redirects=False) as response:
+        with _get(http, LATEST, timeout=(5,12)) as response:
             if response.status_code == 404:
                 raise UpdateError("暂未找到公开发布版")
             if response.status_code in (403,429):
@@ -79,7 +90,7 @@ def check(current=VERSION):
 def receive(http, release, target, progress):
     url = release.url
     for _ in range(4):
-        with http.get(url, timeout=(8,35), stream=True, allow_redirects=False) as response:
+        with _get(http, url, timeout=(8,35), stream=True) as response:
             if response.is_redirect:
                 url = response.headers["Location"]
                 dest = urlsplit(url)
