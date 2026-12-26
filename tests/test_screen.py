@@ -6,6 +6,81 @@ import commands, programs, screen, gateway, guide, cv2, time
 from desktop import Task,Halt
 
 class ScreenTests(unittest.TestCase):
+    def test_ink_paths_and_obstacles(self):
+        from pen import route
+        def path(box,seed=4,blocks=()):
+            return route((650,240),box,None,blocks,seed)
+        broad=(30,200,270,120)
+        self.assertEqual(path((30,200,65,35))[0],"circle")
+        self.assertEqual(path((300,200,230,80))[0],"arrow")
+        self.assertEqual(path(broad)[0],"loop")
+        self.assertFalse(np.array_equal(path(broad)[1][0][0],path(broad,5)[1][0][0]))
+        self.assertIsNone(path(broad,blocks=[(400,0,420,700)]))
+        rgb=np.full((700,900,3),255,np.uint8)
+        rgb[:,400:420]=0
+        scene=screen.Surface(rgb,(900,700,0,0,900,700))
+        self.assertIsNone(route((650,240),broad,scene,[],4))
+
+    def test_guide_paint(self):
+        from PySide6.QtWidgets import QApplication,QWidget
+        from types import SimpleNamespace
+        app=QApplication.instance() or QApplication([])
+        card=QWidget()
+        card.setGeometry(650,180,110,120)
+        card.group=SimpleNamespace(cards=[card],surface=None)
+        for box in [(300,200,230,80),(30,200,270,120),(30,200,65,35)]:
+            line=guide.Guide(False)
+            card.lines=[line]
+            line.bind(SimpleNamespace(box=box,light=False),card,0)
+            with patch.object(line,"show"):
+                line.connect_line()
+                image=line.grab().toImage()
+                self.assertTrue(any(image.constBits()[3::4]))
+            line.stop(True)
+
+    def test_all_cards_before_ink(self):
+        from answer import Answer
+        from unittest.mock import Mock
+        a,b=Mock(finished=True,moving=None),Mock(finished=False,moving=None)
+        group=Mock(cards=[a,b],done=False)
+        Answer.draw_guides(group)
+        group.done=True
+        Answer.draw_guides(group)
+        b.finished=True
+        b.moving=1
+        Answer.draw_guides(group)
+        a.connect_lines.assert_not_called()
+        b.moving=None
+        Answer.draw_guides(group)
+        a.connect_lines.assert_called_once()
+        b.connect_lines.assert_called_once()
+
+    def test_settled_answers_ignore_desktop_echo_and_stable_ink(self):
+        from answer import Answer
+        from unittest.mock import Mock
+        geo=(1000,700,0,0,1000,680)
+        def scene(echo=False,obstacle=False):
+            image=np.full((700,1000,3),235,np.uint8)
+            if echo:image[510:630:4,500:850]=20
+            if obstacle:image[280:390:4,350:640]=20
+            frame=screen.Surface(image,geo)
+            frame.work=(100,120,800,380)
+            return frame
+        card=Mock(dest=(500,510,350,120,True),lines=[],moving=None,drag=None,manual=False,badge=False)
+        group=Mock(cards=[card],surface=scene(),done=True,owner=None)
+        group.choose.return_value=(500,510,350,120,True)
+        for i in range(6):Answer.relocate(group,scene(bool(i%2)),{})
+        group.choose.assert_not_called()
+        card.dest=(350,280,290,110,True)
+        Answer.relocate(group,scene(obstacle=True),{})
+        card.relocate.assert_called_once_with(group.choose.return_value)
+        Answer.relocate(group,scene(obstacle=True),{})
+        group.choose.assert_called_once()
+        card.manual=True
+        Answer.relocate(group,scene(),{})
+        Answer.relocate(group,scene(obstacle=True),{})
+        card.relocate.assert_called_once()
+
     def test_variable_gaps(self):
         geo=(1707,1067,0,0,1707,1019)
         for x,y,w,h in [(25,560,396,264),(620,761,488,228),(620,350,468,275),

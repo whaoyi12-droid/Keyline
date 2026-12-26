@@ -84,7 +84,6 @@ class Card(QWidget):
         if self.badge:pixels=16
         self.step=round(pixels*1.52)
         self.face.setPixelSize(pixels)
-        self.guide_started=False
         self.w=0
         self.dest=None
 
@@ -154,6 +153,7 @@ class Card(QWidget):
 
     def relocate(self,rect,correction=False):
         if self.manual:return
+        if self.moving is not None and rect==self.dest:return
         self.dest=rect
         if self.started is None or self.count==0:
             self.apply_rect(rect)
@@ -174,8 +174,8 @@ class Card(QWidget):
         for line in self.lines:line.animate_to(0,True)
 
     def connect_lines(self):
-        if self.drag_moved or self.moving is not None:return
-        if not self.guide_started or self.closing or self.badge or getattr(self.owner,"no_lines",False):return
+        if self.drag_moved or any(c.moving is not None for c in self.group.cards):return
+        if not self.group.done or not self.finished or self.closing or self.badge or getattr(self.owner,"no_lines",False):return
         for index,line in enumerate(self.lines):
             if not line.box:continue
             x,y,w,h=line.box
@@ -246,7 +246,7 @@ class Card(QWidget):
             if t>=1:
                 self.moving=None
                 self.tick.stop()
-                self.connect_lines()
+                self.group.draw_guides()
             self.update()
             return
         if self.badge:
@@ -259,7 +259,6 @@ class Card(QWidget):
                 self.group.next_card()
             self.update()
             return
-        if age>=.38 or not self.motion:self.guide_started=True
         length=len(self.text)
         if not self.motion or getattr(self.owner,"kind","")=="translate":self.count=length
         elif age>=.50 and now>=self.line_pause and self.count<length:
@@ -287,7 +286,6 @@ class Card(QWidget):
         if abs(height-self.body)<.5:self.body=height
         if abs(width-self.draw_w)<.5:self.draw_w=width
         self.setGeometry(round(self.pos0.x()),round(self.pos0.y()),round(self.draw_w),round(self.body))
-        self.connect_lines()
         if not self.stream and self.reveal==1 and self.count==length and not self.marker and self.body==height and self.draw_w==width:
             self.tick.stop()
             self.finished=True
@@ -474,7 +472,6 @@ class Card(QWidget):
             self.marker=0.
             self.reveal=1.
             self.count=len(self.text)
-            self.guide_started=True
             self.tick.stop()
             self.resize_from(point)
         self.max_frame=max(self.max_frame,time.perf_counter()-start)
@@ -633,7 +630,6 @@ class Answer(QObject):
         self.closing=False
         self.owner=task
         self.ended=False
-        self.adapting=False
         self.done=False
         self.surface=getattr(task,"surface",None)
         if not getattr(task,"static_overlay",False):self.tracker.start(task,self.hwnd)
@@ -703,6 +699,15 @@ class Answer(QObject):
     def end(self):
         self.ended=True
         self.cards[-1].end()
+        # Assign stable reading order even if the usable gaps are scattered.
+        if len(self.cards)>1 and getattr(self.owner,"kind","")!="translate":
+            for i,c in enumerate(self.cards,1):
+                if c.badge:continue
+                prefix=f"{chr(0x245f+i)}  " if i<=20 else f"{i}. "
+                c.raw=prefix+c.raw
+                if c.count:c.count+=len(prefix)
+                c.end()
+                c.update()
         self.plan()
         self.next_card()
 
@@ -715,16 +720,21 @@ class Answer(QObject):
         self.done=True
         if any(c.links or c.equations for c in self.cards):self.hint.emit("按 Ctrl 拖选复制或单击链接、公式")
         for c in self.cards:
-            c.relocate(c.dest,correction=not self.adapting)
+            c.relocate(c.dest,correction=True)
             if hasattr(self.owner,"trace_id"):
                 x,y,w,h,dark=c.dest
                 gateway.log(self.owner,"选位",x=x,y=y,width=w,height=h,links=len(c.lines),
                             path="深色框" if dark else "浅色框")
         self.arm(round(2000*WIPE) if any(c.moving for c in self.cards) else 0)
+        self.draw_guides()
         self.rendered.emit(self.owner)
 
+    def draw_guides(self):
+        if not self.done or any(c.moving is not None or not c.finished for c in self.cards):return
+        for c in self.cards:c.connect_lines()
+
     def relocate(self,surface,found):
-        self.surface=surface
+        previous=self.surface
         if not self.cards:return
         for card in self.cards:
             for line in card.lines:
@@ -736,15 +746,41 @@ class Answer(QObject):
                             card.show()
                         else:card.hide()
                 if not line.box:line.animate_to(0)
-            card.connect_lines()
-        if not self.ended:return
+        # Never feed our own partially typed cards back into the final layout.
+        if not self.done or any(c.moving is not None or c.drag is not None for c in self.cards):return
         boxes=[c.dest[:4] for c in self.cards]
         targets=[r for r in found.values() if r]
         def hits(first,second):
             return QRectF(*first).adjusted(-4,-4,4,4).intersects(QRectF(*second))
-        if any(surface.density(r)>.002 or any(hits(r,b) for b in targets+boxes[:i]) for i,r in enumerate(boxes) if not self.cards[i].manual):
-            self.adapting=True
-            self.plan()
+        def obstruction(scene,rect):
+            # Only the target window capture is guaranteed free of our overlays.
+            # Outside it, a visible answer can otherwise chase its own pixels.
+            area=QRectF(*rect)
+            if scene.work:area=area.intersected(QRectF(*scene.work))
+            if area.isEmpty():return 0.
+            return scene.density(area.toRect().getRect())*area.width()*area.height()/(rect[2]*rect[3])
+        fixed=[r for c,r in zip(self.cards,boxes) if c.manual]
+        for i,card in enumerate(self.cards):
+            if card.manual:continue
+            rect=boxes[i]
+            occupied=fixed+[r for j,r in enumerate(boxes) if j!=i and not self.cards[j].manual]
+            conflict=any(hits(rect,b) for b in targets+occupied)
+            if not card.badge and not conflict:
+                old=obstruction(previous,rect) if previous else 0.
+                now=obstruction(surface,rect)
+                if now<=old+.003:continue
+            self.surface=surface
+            candidate=self.choose(card,occupied,True)
+            if not card.badge:
+                if any(hits(candidate[:4],b) for b in targets+occupied):continue
+                if not conflict and obstruction(surface,candidate[:4])>=now-.003:continue
+            if candidate!=card.dest:
+                card.relocate(candidate)
+                boxes[i]=candidate[:4]
+                if hasattr(self.owner,"trace_id"):
+                    gateway.log(self.owner,"整体避让",x=candidate[0],y=candidate[1],width=candidate[2],height=candidate[3])
+        self.surface=surface
+        self.draw_guides()
 
     def expire(self,reason):
         if self.owner and not self.closing:

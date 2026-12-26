@@ -97,6 +97,18 @@ class DesktopAppTests(unittest.TestCase):
                 self.assertTrue(win.entry.placeholderText())
                 win.showDashboard()
                 d=win.dashboard
+                self.assertTrue(d.changeKey.isHidden())
+                win.keySaved()
+                self.assertTrue(d.secret.isHidden())
+                self.assertIn("已配置",d.source.text())
+                self.assertEqual(d.changeKey.text(),"更换密钥")
+                d.changeKey.click()
+                self.assertFalse(d.secret.isHidden())
+                d.secret.setText("discard")
+                d.changeKey.click()
+                self.assertFalse(d.secret.text())
+                self.assertTrue(d.secret.isHidden())
+                d.changeKey.click()
                 self.assertFalse(d.windowIcon().isNull())
                 d.apply_theme(Qt.ColorScheme.Dark)
                 self.assertIn(dashboard.DARK,d.styleSheet())
@@ -118,6 +130,26 @@ class DesktopAppTests(unittest.TestCase):
                     win.entry.setText("#ab12")
                     win.submit()
                     resume.assert_called_once_with("AB12")
+                    win.entry.setText("/resume #bc23")
+                    win.submit()
+                    resume.assert_called_with("BC23")
+                    for command in ("/resume","切换对话"):
+                        win.entry.setText(command)
+                        win.submit()
+                        self.assertTrue(d.isVisible())
+                        self.assertEqual(d.pages.currentIndex(),1)
+                        d.hide()
+                        win.open()
+                    old=win.session.tag
+                    win.entry.setText("/new")
+                    win.submit()
+                    self.assertNotEqual(old,win.session.tag)
+                    self.assertFalse(win.session.turns)
+                    win.showDashboard(1)
+                    old=win.session.tag
+                    d.createSession.click()
+                    self.assertNotEqual(old,win.session.tag)
+                    self.assertFalse(d.isVisible())
                 win.showDashboard()
                 with patch.object(QApplication,"quit") as quit_app:
                     win.prefs["exit_on_close"]=True
@@ -210,6 +242,17 @@ class DesktopAppTests(unittest.TestCase):
         self.assertNotEqual(a,b)
         self.assertIsNotNone(richtext.formula(r"P=\frac{150}{1.1}\approx136.36\text{ 万元}",20))
         self.assertNotEqual(richtext.formula("A_初",20),richtext.formula("A_{末}",20))
+
+    def test_nested_finance_formulas(self):
+        raw=(r"📌 **4.772 是 $(P/A,15\%,9)$**，**0.6575 是 $(P/F,15\%,3)$**。"
+             "\n"+r"$$80\times4.772\times0.6575\approx251.0\text{（万元）}$$"
+             "\n"+r"## 其中 $i_1=15\%$")
+        text,styles,_,eq=richtext.parse(raw,18,{})
+        self.assertEqual(len(eq),4)
+        self.assertNotIn("$",text)
+        self.assertEqual(list(eq),[richtext.units(text[:i]) for i,ch in enumerate(text) if ch=="\u200b"])
+        self.assertTrue(styles)
+        self.assertIsNone(richtext.formula(r"\input{x}",18))
 
     def test_tools_and_scene_budgets(self):
         im=np.full((720,1280,3),235,np.uint8)

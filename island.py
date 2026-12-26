@@ -2,13 +2,13 @@
 import os, sys, re, math, ctypes as C, time, threading, contextlib
 from ctypes import wintypes as W
 from PySide6.QtCore import Qt, QRectF, QPointF, QTimer, Signal, QEvent
-from PySide6.QtGui import (QPainter,QColor,QPen,QFont,QCursor,QFontMetrics,QTextCursor,QTextOption)
+from PySide6.QtGui import (QPainter,QColor,QPen,QFont,QCursor,QFontMetrics,QTextCursor,QTextOption,QBrush,QLinearGradient)
 from PySide6.QtWidgets import QApplication,QWidget,QMenu,QSystemTrayIcon,QPlainTextEdit
 from brand import icon, mark, emblem, ramp as gradient, IDLE_PERIOD
 from updates import VERSION
 TITLE="Keyline v"+VERSION
 from desktop import U,BASE,front,pid,gui,Task,Halt,bridge,physical,app
-from commands import perform,route,CONTROL_BY_NAME,examples
+from commands import perform,route,session_control,examples
 import gateway, programs, storage
 from dashboard import Dashboard,SecretField
 from answer import Answer
@@ -282,6 +282,7 @@ class Island(QWidget):
         if self.dashboard is None:
             self.dashboard=Dashboard(self.session,self.prefs,icon())
             self.dashboard.resume.connect(self.resumeSession)
+            self.dashboard.newRequested.connect(self.newFromDashboard)
             self.dashboard.changed.connect(self.applySettings)
             self.dashboard.keySaved.connect(self.keySaved)
             self.dashboard.exitRequested.connect(self.quitSession)
@@ -294,15 +295,14 @@ class Island(QWidget):
 
     def launchUpdate(self,exe):
         import subprocess
-        if self.task or self.entry.text() or self.dashboard.secret.text():
-            self.dashboard.updateStatus.setText("请先结束任务和输入")
+        if self.task or self.entry.text() or self.keyEntry.text() or self.dashboard.secret.text():
+            self.dashboard.updateStatus.setText("请先结束任务和输入，再点击启动新版")
             return
         try:
-            os.startfile(str(exe.parent))
             subprocess.Popen([str(exe),"--after-update"],cwd=str(exe.parent),
                 env=dict(os.environ,PYINSTALLER_RESET_ENVIRONMENT="1"))
         except OSError:
-            self.dashboard.updateStatus.setText("请手动打开新版")
+            self.dashboard.updateStatus.setText("启动失败，请点击启动新版重试")
             return
         self.quitSession()
 
@@ -328,11 +328,20 @@ class Island(QWidget):
 
     def keySaved(self):
         self.needs_key=False
-        if self.dashboard and self.dashboard.isVisible():self.dashboard.refresh()
+        if self.dashboard:self.dashboard.key_configured("本机加密存储")
         if not self.task:
             self.collapse(True)
             self.setState("tip","密钥已加密保存，下次请求时验证")
             self.autohide.start(2200)
+
+    def newFromDashboard(self):
+        if self.task:
+            self.dashboard.info.setText("请先完成或停止当前任务")
+            return
+        self.dashboard.hide()
+        self.fresh()
+        self.open()
+        self.setState("edit","新会话 #"+self.session.tag+"  ·  输入 /resume 继续其他会话")
 
     def resumeSession(self,tag):
         dash=self.dashboard if self.dashboard and self.dashboard.isVisible() else None
@@ -644,7 +653,7 @@ class Island(QWidget):
         self.session.reset()
         if self.dashboard and self.dashboard.isVisible():self.dashboard.refresh()
         self.collapse(True)
-        self.setState("ok","已开始新对话 · 不再引用之前的问答")
+        self.setState("ok","已开始新对话 #"+self.session.tag+" · 不再引用之前的问答")
         self.autohide.start(2000)
     def showJournal(self):
         self.cancel()
@@ -731,7 +740,8 @@ class Island(QWidget):
             mouse_events(self.hwnd)
         if kind=="screen":
             self.answer.retract(True)
-            self.hide()
+            self.setState("busy","正在读屏")
+            if task.h and front()==self.hwnd:U.SetForegroundWindow(task.h)
             QTimer.singleShot(85,ready.set)
         else:
             self.setState("busy",task.caption)
@@ -863,6 +873,10 @@ class Island(QWidget):
             if not self.task:self.configureKey()
             else:self.setState(self.state,"请在工作台设置密钥，未提交")
             return
+        if self.task and session_control(self.entry.text().strip())[0] in ("new","sessions","resume","usage"):
+            self.entry.clear()
+            self.setState(self.state,"请先完成任务或按 Esc 停止，再切换会话")
+            return
         if self.state=="prefill" and self.task:
             if not self.entry.composing and self.entry.text().strip():
                 self.task.next_text=self.entry.text()
@@ -890,14 +904,16 @@ class Island(QWidget):
         if len(text)>1200:
             self.setState("edit","单条指令最多 1200 字，请缩短后重试")
             return
-        control=CONTROL_BY_NAME.get(text)
+        control,tag=session_control(text)
+        if control=="usage":
+            self.setState("edit","/new 新建  ·  /resume 选择  ·  /resume #四位编号")
+            return
         if control=="settings":
             self.entry.clear();self.showDashboard();return
         if control=="sessions":
             self.entry.clear();self.showDashboard(1);return
-        tag=re.fullmatch(r"(?:继续\s*#?|#)([A-Fa-f0-9]{4})",text)
         if tag or (storage.TAG.fullmatch(text.upper()) and storage.conversation_path(text.upper()).exists()):
-            self.entry.clear();self.resumeSession(tag[1].upper() if tag else text.upper());return
+            self.entry.clear();self.resumeSession(tag or text.upper());return
         if control=="journal":
             self.entry.clear();self.showJournal();return
         if control=="new":
@@ -976,13 +992,14 @@ class Island(QWidget):
         def launch():
             if self.task is not task:return
             if release_focus:
-                task.view=front()
+                active=front()
+                task.view=h if active==self.hwnd else active
                 task.h=task.view
                 task.owner=pid(task.h) if task.h else 0
             threading.Thread(target=work,daemon=True).start()
         if release_focus:
             self.answer.retract(True)
-            self.hide()
+            if h and front()==self.hwnd:U.SetForegroundWindow(h)
             QTimer.singleShot(85,launch)
         else:launch()
     def writeAnswer(self,task,piece):
@@ -1100,6 +1117,14 @@ class Island(QWidget):
             if width<35:return
             p.setFont(font(size,bold));p.setPen(QColor(col))
             s=p.fontMetrics().elidedText(s,Qt.TextElideMode.ElideRight,int(width))
+            if self.state=="busy" and self.motion.value and s:
+                length=p.fontMetrics().horizontalAdvance(s)
+                band=max(23,min(55,length*.4))
+                center=x-band+((self.t%1.85)/1.48)*(length+2*band)
+                shine=QLinearGradient(center-band,0,center+band,0)
+                for t,c in ((0,col),(.5,"#12bba4"),(1,col)):
+                    shine.setColorAt(t,QColor(c))
+                p.setPen(QPen(QBrush(shine),1))
             p.drawText(QRectF(x,y-14,width,28),Qt.AlignmentFlag.AlignLeft|Qt.AlignmentFlag.AlignVCenter,s)
         if self.state in SPLIT and w>220:
             age=time.perf_counter()-self.phase if self.motion.value else 1.

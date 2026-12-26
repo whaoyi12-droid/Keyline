@@ -6,12 +6,13 @@ import hashlib
 import os
 import re
 import stat
+import sys
 import tempfile
 import zipfile
 
 import requests
 
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 SLUG = "whaoyi12-droid/Keyline"
 REPOSITORY = "https://github.com/" + SLUG
 LATEST = "https://api.github.com/repos/" + SLUG + "/releases/latest"
@@ -21,6 +22,12 @@ MAX_EXPANDED = 1200 * 1024**2
 
 class UpdateError(Exception):
     pass
+
+
+def install_directory():
+    # Resolve Windows AppData redirection before passing the path to Explorer.
+    entry = sys.executable if getattr(sys, "frozen", False) else __file__
+    return Path(entry).resolve(strict=True).parent
 
 
 def version(tag):
@@ -148,4 +155,4 @@ def install(release, progress):
             versions.mkdir(parents=True, exist_ok=True)
             dest = Path(tempfile.mkdtemp(prefix=release.tag+"-",dir=versions))
             archive.extractall(dest)
-            return dest / "Keyline" / "Keyline.exe"
+            return (dest / "Keyline" / "Keyline.exe").resolve(strict=True)

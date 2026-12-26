@@ -1,6 +1,8 @@
 """Public updater and idle timing. No network, system changes or live credentials."""
 import hashlib
 import io
+from pathlib import Path
+import sys
 import unittest
 from unittest.mock import MagicMock, patch
 from zipfile import ZipFile
@@ -94,6 +96,47 @@ class UpdateTests(unittest.TestCase):
             check.assert_called_once()
             install.assert_not_called()
             d.deleteLater()
+
+    def test_handoff_only_after_install_and_explicit_folder_button(self):
+        exe=Path(sys.executable)
+        with patch.object(storage,"credential",return_value=(None,"未配置")), \
+             patch.object(sys,"frozen",True,create=True), \
+             patch.object(dashboard.QDesktopServices,"openUrl",return_value=True) as opened:
+            d=dashboard.Dashboard(Session(),storage.DEFAULTS.copy(),brand.icon())
+            launches=[]
+            d.launchRequested.connect(launches.append)
+            for result in (None,"校验失败",updates.select(release(),"0.15")):
+                d.update_result(result)
+            self.assertEqual(launches,[])
+            d.update_result(exe)
+            self.assertEqual(launches,[exe])
+            opened.assert_not_called()
+            d.folderButton.click()
+            opened.assert_called_once()
+            self.assertEqual(Path(opened.call_args.args[0].toLocalFile()),exe.resolve().parent)
+            d.deleteLater()
+
+    def test_busy_or_failed_launch_preserves_session(self):
+        from island import Island
+        exe=Path(sys.executable)
+        w=MagicMock()
+        w.entry.text.return_value=w.keyEntry.text.return_value=w.dashboard.secret.text.return_value=""
+        with patch("subprocess.Popen") as spawn,patch("os.startfile") as folder:
+            Island.launchUpdate(w,exe)
+            w.task=None
+            for field in (w.entry,w.keyEntry,w.dashboard.secret):
+                field.text.return_value="pending"
+                Island.launchUpdate(w,exe)
+                field.text.return_value=""
+            spawn.assert_not_called()
+            spawn.side_effect=OSError
+            Island.launchUpdate(w,exe)
+            w.quitSession.assert_not_called()
+            spawn.side_effect=None
+            Island.launchUpdate(w,exe)
+            self.assertEqual(spawn.call_args.args[0],[str(exe),"--after-update"])
+            w.quitSession.assert_called_once()
+            folder.assert_not_called()
 
     def test_idle_glint_and_hold(self):
         def frame(at):

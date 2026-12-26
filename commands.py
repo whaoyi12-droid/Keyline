@@ -89,18 +89,28 @@ NAMED=re.compile(r"(鼠标点击|点击|点按|指向|定位|点)\s*(.+)")
 
 # These are explicit UI controls, not guesses about the user's intent.
 CONTROLS={
-    "settings":("设置","工作台","仪表盘","配置密钥"), "sessions":("日志","会话日志"),
-    "journal":("记忆","本地记忆","会话记忆"), "new":("新对话","清空上下文"),
+    "settings":("设置","工作台","仪表盘","配置密钥","更换密钥"),
+    "sessions":("日志","会话日志","切换对话","切换会话","选择会话","/resume"),
+    "journal":("记忆","本地记忆","会话记忆"), "new":("新对话","新会话","新建会话","新建对话","清空上下文","/new"),
     "events":("记录","操作记录","历史"), "help":("帮助","help","?","？",""),
 }
 CONTROL_BY_NAME={label:key for key,labels in CONTROLS.items() for label in labels}
+RESUME=re.compile(r"(?:(?:/resume\b|继续|切换对话|切换会话)\s*#?|#)([a-f0-9]{4})",re.I)
+
+def session_control(text):
+    tag=RESUME.fullmatch(text)
+    if tag:return "resume",tag[1].upper()
+    name=text.casefold()
+    if re.match(r"^/(?:resume|new)(?:\s|#)",name):return "usage",None
+    return CONTROL_BY_NAME.get(name),None
+
 PREFIXES={"本地":"direct","问屏":"screen","问屏幕":"screen","单问":"screen",
           "快速问":"screen","深入问":"screen","看图":"point"}
 
 def examples():
     return ("问屏 这道题怎么算？    ·    先翻到下一页再讲解    ·    "+CONTROLS["new"][0],
             "在微信搜索框输入测试    ·    连续翻译这个网页",
-            "打开计算器   ·   本地 PPT 下一页   ·   "+CONTROLS["settings"][0]+"   ·   "+CONTROLS["sessions"][0]+"   ·   #会话编号")
+            "工作台   ·   /new 新对话   ·   /resume 切换会话   ·   #会话编号")
 
 
 def task_tools():

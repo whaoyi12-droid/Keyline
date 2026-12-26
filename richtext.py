@@ -31,9 +31,12 @@ def formula(source,px):
     source=re.sub(r"\\(?:display|text)style\b","",source)
     source=re.sub(r"\\begin\{(?:aligned|align\*?|gathered)\}|\\end\{(?:aligned|align\*?|gathered)\}","",source)
     import matplotlib as mpl
-    cjk=r"[\u3400-\u9fff]+"
+    cjk=r"[\u3400-\u9fff\u3000-\u303f\uff01-\uff60]+"
     if re.search(cjk,source):
-        source=re.sub(r"\\text\{\s*("+cjk+r")\s*\}",r"{\1}",source)
+        # Do not nest \mathrm inside MathText's literal \text parser.
+        source=re.sub(r"\\text\{([^{}]*)\}",
+                      lambda m:r"\mathrm{"+m[1].strip().replace(" ",r"\ ")+"}"
+                      if re.search(cjk,m[1]) else m[0],source)
         source=re.sub(cjk,lambda m:r"{\mathrm{"+m[0]+"}}",source)
         fonts=mpl.rc_context({"mathtext.fontset":"custom","mathtext.rm":"Microsoft YaHei",
                               "mathtext.it":"DejaVu Sans:italic","mathtext.cal":"DejaVu Sans"})
@@ -94,9 +97,6 @@ def parse(raw,px=18,cache=None):
         value=token[0]
         fmt=QTextCharFormat()
         kind=token.lastgroup
-        if kind=="bold" and value[2:-2].startswith("$") and value[2:-2].endswith("$"):
-            kind="math"
-            value=value[2:-2]
         if kind=="math":
             block=value.startswith(("$$",r"\["))
             size=2 if block or value.startswith(r"\(") else 1
@@ -130,12 +130,22 @@ def parse(raw,px=18,cache=None):
             value=value.partition("\n")[2].removesuffix("\x60\x60\x60").removesuffix("\n") if value.startswith("\x60\x60\x60") else value[1:-1]
             fmt.setFontFamilies(["Consolas","NSimSun"])
             fmt.setFontFixedPitch(True)
-        elif kind=="bold" or kind=="heading":
-            value=value[2:-2] if kind=="bold" else value.lstrip("# ").strip("*")
-            fmt.setFontWeight(QFont.Weight.Bold)
-        elif kind=="italic":
-            value=value[1:-1]
-            fmt.setFontItalic(True)
+        elif kind in ("bold","heading","italic"):
+            if kind=="heading":inner=value.lstrip("# ").strip("*")
+            elif kind=="italic":inner=value[1:-1]
+            else:inner=value[2:-2]
+            if kind=="italic":fmt.setFontItalic(True)
+            else:fmt.setFontWeight(QFont.Weight.Bold)
+            # Nested objects use Qt UTF-16 offsets, also after emoji.
+            value,nested,urls,math=parse(inner,px,cache)
+            base=offset
+            put(value,fmt)
+            for item in nested:
+                item.start+=base
+                styles.append(item)
+            links.extend((i+base,j+base,url) for i,j,url in urls)
+            equations.update((i+base,v) for i,v in math.items())
+            continue
         put(value,fmt)
     put(raw[last:])
     return "".join(chunks),styles,links,equations

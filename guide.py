@@ -1,12 +1,13 @@
 """Read-only, local tracking of one visible reference on the primary display."""
 import ctypes as C
 from ctypes import wintypes as W
-import math, threading, time
+import math, threading, time, secrets
+from pen import route
 import cv2
 import numpy as np
 from PIL import ImageGrab
 from PySide6.QtCore import Qt,QObject,QPointF,QRectF,QTimer,Signal
-from PySide6.QtGui import QPainter,QPen,QColor,QPainterPath
+from PySide6.QtGui import QPainter,QColor,QPolygonF
 from PySide6.QtWidgets import QWidget
 from desktop import U,physical,front,pid,gui
 
@@ -289,6 +290,11 @@ class Tracker(QObject):
                 if not valid():return
                 current=Surface(rgb,old.geo,old.ppt)
                 current.work=getattr(old,"work",None)
+                current.inline=old.inline
+                if task.view and current.work:
+                    l,t,r,b=gui.GetWindowRect(task.view)
+                    sx,sy=old.geo[0]/rgb.shape[1],old.geo[1]/rgb.shape[0]
+                    current.work=(round(l*sx),round(t*sy),round((r-l)*sx),round((b-t)*sy))
                 gray=gray_frame(rgb,old.geo)
                 result={}
                 for ref in refs:
@@ -339,6 +345,7 @@ class Guide(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         clear_frame(self)
         self.motion=motion
+        self.seed=secrets.randbits(32)
         self.anchor=None
         self.box=None
         self.phase=0.
@@ -379,11 +386,25 @@ class Guide(QWidget):
             a.setX(max(card.left()+16,min(card.right()-16,a.x()+spread)))
         else:
             a.setY(max(card.top()+14,min(card.bottom()-14,a.y()+spread)))
-        b=edge(box,card.center(),8)
-        bounds=QRectF(a,b).normalized().adjusted(-11,-11,11,11).toAlignedRect()
-        self.setGeometry(bounds)
-        self.a=a-QPointF(bounds.topLeft())
-        self.b=b-QPointF(bounds.topLeft())
+        other=[c.geometry() for c in self.card.group.cards if c is not self.card]
+        obstacles=[(r.left(),r.top(),r.right(),r.bottom()) for r in other]
+        # Reject routes that turn back through their own answer.
+        obstacles.append((card.left()+4,card.top()+4,card.right()-4,card.bottom()-4))
+        scene=self.card.group.surface
+        key=(a.x(),a.y(),self.box,tuple(obstacles),id(scene))
+        if getattr(self,"route_key",None)!=key:
+            plan=route((a.x(),a.y()),self.box,scene,obstacles,self.seed)
+            if not plan:
+                self.animate_to(0,True)
+                self.route_key=None
+                return
+            self.style,self.strokes=plan
+            points=np.vstack([s[0] for s in self.strokes])
+            lo=np.floor(points.min(axis=0)).astype(int)-5
+            hi=np.ceil(points.max(axis=0)).astype(int)+5
+            for xy,_,_ in self.strokes:xy-=lo
+            self.setGeometry(int(lo[0]),int(lo[1]),int(hi[0]-lo[0]),int(hi[1]-lo[1]))
+            self.route_key=key
         self.dark=self.anchor.light
         self.animate_to(1)
         self.update()
@@ -407,7 +428,7 @@ class Guide(QWidget):
         now=time.perf_counter()
         dt=now-self.last
         self.last=now
-        self.phase=min(1.,self.phase+dt/.36) if self.target else max(0.,self.phase-dt/.19)
+        self.phase=min(1.,self.phase+dt/.54) if self.target else max(0.,self.phase-dt/.19)
         if self.phase==self.target:
             self.clock.stop()
             if not self.target:self.hide()
@@ -418,23 +439,15 @@ class Guide(QWidget):
         p=QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setOpacity(min(1,self.phase*3))
-        t=1-(1-self.phase)**3 if self.target else self.phase**1.6
-        a,b=self.a,self.b
-        v=b-a
-        offset=QPointF(v.x()*.42,0) if abs(v.x())>abs(v.y()) else QPointF(0,v.y()*.42)
-        # Partial cubic, including the endpoint tangent.
-        c=a+offset
-        d=b-offset
-        k=a+(c-a)*t
-        m=c+(d-c)*t
-        n=d+(b-d)*t
-        q=k+(m-k)*t
-        tip=q+((m+(n-m)*t)-q)*t
-        path=QPainterPath(a)
-        path.cubicTo(k,q,tip)
-        for color,width in [(QColor(255,255,255,155) if self.dark else QColor(0,0,0,135),2.3),
-                            (QColor("#334a69") if self.dark else QColor("#e2efff"),1.05)]:
-            p.setPen(QPen(color,width,Qt.PenStyle.SolidLine,Qt.PenCapStyle.RoundCap))
-            p.drawPath(path)
-            p.drawEllipse(tip,3.4,3.4)
+        t=self.phase
+        distance=(t-.075*math.sin(2*math.pi*t))*sum(length for _,_,length in self.strokes)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor("#087d71" if self.dark else "#67e3cc"))
+        for xy,width,length in self.strokes:
+            k=min(len(xy),round(len(xy)*distance/length))
+            if k<2:break
+            xy,width=xy[:k],width[:k]
+            outline=np.vstack((xy+width,(xy-width)[::-1]))
+            p.drawPolygon(QPolygonF([QPointF(float(x),float(y)) for x,y in outline]),Qt.FillRule.WindingFill)
+            distance-=length
         p.end()

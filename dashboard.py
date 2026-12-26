@@ -141,6 +141,7 @@ QListWidget::item:selected {background:#224b42;color:#d4f9ef;}
 
 class Dashboard(QWidget):
     resume = Signal(str)
+    newRequested = Signal()
     keySaved = Signal()
     changed = Signal()
     exitRequested = Signal()
@@ -195,11 +196,15 @@ class Dashboard(QWidget):
         self.updateButton = QPushButton("检查更新")
         self.updateButton.clicked.connect(self.update_clicked)
         self.updateButton.setToolTip("仅在点击后匿名查询 GitHub Releases")
+        self.folderButton = QPushButton("打开安装目录")
+        self.folderButton.setToolTip("在资源管理器中打开当前版本所在文件夹")
+        self.folderButton.clicked.connect(self.open_install_directory)
         self.updateStatus = label("Keyline  v"+updates.VERSION,"muted")
         self.updateStatus.setWordWrap(True)
         side.addSpacing(12)
         side.addWidget(self.updateStatus,0,Qt.AlignmentFlag.AlignHCenter)
         side.addWidget(self.updateButton)
+        side.addWidget(self.folderButton)
         side.addWidget(github)
         self.updateReady.connect(self.update_result)
         self.updateProgress.connect(self.update_progress)
@@ -208,6 +213,15 @@ class Dashboard(QWidget):
         self.apply_theme(hints.colorScheme())
         for button in self.findChildren(QPushButton):
             button.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def open_install_directory(self):
+        try:
+            directory = updates.install_directory()
+            if QDesktopServices.openUrl(QUrl.fromLocalFile(str(directory))):
+                return
+        except (OSError, RuntimeError):
+            pass
+        self.updateStatus.setText("无法打开当前安装目录")
 
     def update_clicked(self):
         if self.installed:
@@ -219,7 +233,7 @@ class Dashboard(QWidget):
             answer=QMessageBox.question(self,"下载新版 Keyline",
                 f"从 GitHub 下载 {release.tag}（{release.size/1048576:.1f} MB）？\n"
                 "校验后解压到本机独立目录。旧版本、源码、密钥和会话都会保留。"
-                "\n下载完成后可自行选择启动新版。")
+                "\n校验通过后将自动重启。若有任务或未完成的输入，会等待你手动切换。")
             if answer!=QMessageBox.StandardButton.Yes:return
         self.updateButton.setEnabled(False)
         self.updateButton.setText("正在下载…" if release else "正在检查…")
@@ -250,11 +264,13 @@ class Dashboard(QWidget):
             message="已是最新  v"+updates.VERSION
         else:
             self.installed=result
-            message="校验通过，已就绪"
+            message="校验通过，正在启动…"
             self.updateButton.setToolTip(str(result))
             caption="启动新版"
         self.updateStatus.setText(message)
         self.updateButton.setText(caption)
+        if self.installed:
+            self.launchRequested.emit(self.installed)
 
     def apply_theme(self,scheme):
         dark=scheme==Qt.ColorScheme.Dark
@@ -281,16 +297,23 @@ class Dashboard(QWidget):
         line.addWidget(self.source)
         panel.addLayout(line)
         line = row()
+        self.keySummary = label("已有密钥，内容已隐藏。","muted")
+        line.addWidget(self.keySummary,1)
         self.secret = SecretField()
         self.secret.returnPressed.connect(self.store_key)
         line.addWidget(self.secret,1)
-        save = QPushButton("保存密钥")
-        save.setObjectName("primary")
-        save.clicked.connect(self.store_key)
-        line.addWidget(save)
+        self.changeKey = QPushButton("更换密钥")
+        self.changeKey.clicked.connect(self.toggle_key)
+        line.addWidget(self.changeKey)
+        self.saveKey = QPushButton("保存密钥")
+        self.saveKey.setObjectName("primary")
+        self.saveKey.clicked.connect(self.store_key)
+        line.addWidget(self.saveKey)
         panel.addLayout(line)
         self.note = label("只在本机加密保存，留空保留原配置。","muted")
         panel.addWidget(self.note)
+        self.keySource = None
+        self.key_configured(storage.credential()[1])
         panel = self.card(outer)
         for key,title,caption in [
             ("hover","悬停展开灵动岛","移到屏幕上沿预览，点击后输入。"),
@@ -319,6 +342,26 @@ class Dashboard(QWidget):
         self.prefs.update(updated)
         self.changed.emit()
 
+    def key_configured(self,source,editing=False):
+        self.keySource=source
+        configured=source!="未配置"
+        editing=editing or not configured
+        self.secret.clear()
+        self.secret.setPlaceholderText("输入新的 API 密钥" if configured else "请输入 API 密钥")
+        self.source.setText("已配置 · "+source if configured else source)
+        self.keySummary.setVisible(not editing)
+        self.secret.setVisible(editing)
+        self.saveKey.setVisible(editing)
+        self.changeKey.setVisible(configured)
+        self.changeKey.setText("取消" if editing else "更换密钥")
+        self.note.setText("保存后使用新密钥，取消将保留当前配置。" if configured and editing
+                          else "仅使用一个密钥。本机配置按 Windows 用户加密保存。")
+
+    def toggle_key(self):
+        editing=self.secret.isHidden()
+        self.key_configured(self.keySource,editing)
+        if editing:self.secret.setFocus()
+
     def store_key(self):
         try:
             storage.save_key(self.secret.text())
@@ -330,16 +373,22 @@ class Dashboard(QWidget):
             return
         finally:
             self.secret.clear()
-        self.source.setText("本机加密存储")
-        self.note.setText("已保存。下次云端请求时验证密钥。")
+        self.key_configured("本机加密存储")
         self.keySaved.emit()
+        self.note.setText("已保存。下次云端请求时验证密钥。")
 
     def logs(self,outer):
-        outer.addWidget(label("选择会话继续，或在灵动岛输入 #编号。历史仅含文字。","muted"))
+        top=row()
+        top.addWidget(label("/resume 选择历史会话   ·   /new 开始新会话","muted"),1)
+        self.createSession=QPushButton("＋ 新会话")
+        self.createSession.clicked.connect(lambda:self.newRequested.emit())
+        top.addWidget(self.createSession)
+        outer.addLayout(top)
         line = row(14)
         self.ids = QListWidget()
         self.ids.setFixedWidth(148)
         self.ids.currentRowChanged.connect(self.preview)
+        self.ids.itemActivated.connect(lambda _:self.use.click())
         line.addWidget(self.ids)
         self.content = QPlainTextEdit()
         self.content.setReadOnly(True)
@@ -377,6 +426,7 @@ class Dashboard(QWidget):
         self.content.verticalScrollBar().setValue(self.content.verticalScrollBar().maximum())
 
     def show_page(self,index=0):
+        if not self.secret.isHidden():self.key_configured(self.keySource)
         self.pages.setCurrentIndex(index)
         if index==0:self.content.clear()
         self.nav.button(index).setChecked(True)
@@ -385,7 +435,8 @@ class Dashboard(QWidget):
     def refresh(self):
         self.current.setText(f"当前  #{self.session.tag}   ·   {len(self.session.turns)} 轮")
         if self.pages.currentIndex()==0:
-            self.source.setText(storage.credential()[1])
+            source=storage.credential()[1]
+            if source!=self.keySource:self.key_configured(source)
             return
         tag = self.selected()
         try:
